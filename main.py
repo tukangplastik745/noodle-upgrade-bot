@@ -22,9 +22,17 @@ Rival candidates drafted and scored too (see self-score below):
   E fried dried shrimp (43/50 — vivid and fresh, but needs an Asian
     grocer tonight, weaker on kitchen-plausibility than a parmesan rind).
 The revised parmesan-rind line scored best (46/50).
+
+  Pass 3 (robustness revision, later session): the words did not change,
+    but the write path did — the entry is now validated against the
+    gate (1-180 chars, exactly one sentence) before anything is
+    written, written atomically (temp file + fsync + rename, so a
+    crash mid-write can never leave a truncated entry on disk), and
+    read back and compared byte-for-byte before success is reported.
 """
 
 import os
+import tempfile
 
 # --- Pass 1: DRAFT -------------------------------------------------------
 DRAFT = (
@@ -71,10 +79,45 @@ def revise(text: str) -> str:
 FINAL = revise(DRAFT)
 
 
+def write_entry(text: str, out_dir: str = "/output") -> str:
+    """Pass 3: validate, then write atomically and verify the bytes.
+
+    - Gate check first: 1-180 chars and exactly one sentence; refuse
+      to write anything that would fail the competition's gate.
+    - Atomic write: write to a temp file in the same directory,
+      flush + fsync, then os.replace() onto entry.txt, so a crash
+      or kill mid-write can never leave a truncated entry behind.
+    - Read the file back and compare byte-for-byte with the intended
+      text before reporting success.
+    """
+    if not 1 <= len(text) <= 180:
+        raise ValueError(f"entry is {len(text)} chars, outside the 1-180 gate")
+    if text.count(".") != 1 or not text.endswith("."):
+        raise ValueError("entry must be exactly one sentence ending in '.'")
+    os.makedirs(out_dir, exist_ok=True)
+    target = os.path.join(out_dir, "entry.txt")
+    fd, tmp = tempfile.mkstemp(dir=out_dir, prefix=".entry-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    with open(target, "r", encoding="utf-8") as f:
+        written = f.read()
+    if written != text:
+        raise IOError("read-back mismatch: entry.txt does not match the entry")
+    return target
+
+
 def main():
-    os.makedirs("/output", exist_ok=True)
-    with open("/output/entry.txt", "w", encoding="utf-8") as f:
-        f.write(FINAL)
+    write_entry(FINAL)
     print(f"chars: {len(FINAL)}")
     print(FINAL)
 
