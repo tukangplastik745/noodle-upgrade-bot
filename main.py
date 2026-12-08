@@ -29,6 +29,10 @@ The revised parmesan-rind line scored best (46/50).
     written, written atomically (temp file + fsync + rename, so a
     crash mid-write can never leave a truncated entry on disk), and
     read back and compared byte-for-byte before success is reported.
+  Pass 4 (grader fix): mkstemp makes its file mode 0600, and a rename
+    keeps that mode — but the grader reads the outputs as a different
+    user, so the temp file is chmod'ed 0644 before the rename and the
+    finished entry.txt is world-readable, as the output rules require.
 """
 
 import os
@@ -85,8 +89,10 @@ def write_entry(text: str, out_dir: str = "/output") -> str:
     - Gate check first: 1-180 chars and exactly one sentence; refuse
       to write anything that would fail the competition's gate.
     - Atomic write: write to a temp file in the same directory,
-      flush + fsync, then os.replace() onto entry.txt, so a crash
-      or kill mid-write can never leave a truncated entry behind.
+      flush + fsync, chmod it 0644 (mkstemp makes it 0600, and the
+      grader reads outputs as another user), then os.replace() onto
+      entry.txt, so a crash or kill mid-write can never leave a
+      truncated entry behind.
     - Read the file back and compare byte-for-byte with the intended
       text before reporting success.
     """
@@ -102,6 +108,7 @@ def write_entry(text: str, out_dir: str = "/output") -> str:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
+        os.chmod(tmp, 0o644)
         os.replace(tmp, target)
     except BaseException:
         try:
